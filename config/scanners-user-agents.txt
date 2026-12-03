@@ -1,0 +1,25 @@
+# scanners-user-agents.txt
+# @pmFromFile 数据源：每行一个特征（小写，规则里已做 t:lowercase）
+# 只放明确的扫描器/攻击工具标识，避免把正常爬虫或监控 UA 误杀
+# 修改后需 reload nginx 才会重新加载（ModSecurity 启动时读取）
+
+sqlmap
+nikto
+acunetix
+nessus
+wpscan
+dirbuster
+gobuster
+masscan
+nmap scripting engine
+havij
+arachni
+zgrab
+metis
+w3af
+openvas
+netsparker
+appscan
+burp collaborator
+xray
+awvs

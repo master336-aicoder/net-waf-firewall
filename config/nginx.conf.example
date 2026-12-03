@@ -1,0 +1,115 @@
+# ==============================================================================
+# Nginx + ModSecurity v3 + OWASP CRS 4 反代站点示例
+# 部署路径：/etc/nginx/conf.d/waf-site.conf（或 sites-enabled/）
+#
+# 使用前替换：
+#   www.example.com / example.com.pem / example.com.key / 127.0.0.1:8080
+# ⚠️ 私钥路径不要提交到 git；权限 0600，仅 nginx 主进程可读
+# ==============================================================================
+
+# ---- 主上下文（若走源码编译动态模块，需要在 nginx.conf 顶部加这一行）--------
+# load_module modules/ngx_http_modsecurity_module.so;
+# 说明：发行版包通常已通过 /etc/nginx/modules-enabled/ 或
+#       /usr/share/nginx/modules/ 自动加载，勿重复 load_module。
+
+# ---- http 上下文 ------------------------------------------------------------
+# 若本文件被 include 进 http {}，以下 http 级指令可直接保留；
+# 若单独使用，请把 log_format / limit_req_zone / upstream 挪到 nginx.conf 的 http {} 中。
+
+log_format waf '$remote_addr - $remote_user [$time_local] "$request" '
+               'status=$status rt=$request_time '
+               'uct=$upstream_connect_time urt=$upstream_response_time '
+               'bytes=$body_bytes_sent '
+               'ua="$http_user_agent" xff="$http_x_forwarded_for" '
+               'rid=$request_id';
+
+# CC 防护放在 WAF 之前：先用廉价限流挡住泛洪，避免昂贵规则引擎被耗尽
+limit_req_zone $binary_remote_addr zone=perip:10m rate=20r/s;
+
+upstream app_backend {
+    # 后端只监听 127.0.0.1，避免绕过 WAF 直连源站
+    server 127.0.0.1:8080 max_fails=3 fail_timeout=10s;
+    keepalive 64;
+}
+
+# ---- HTTP → HTTPS -----------------------------------------------------------
+server {
+    listen 80;
+    server_name www.example.com;
+    return 301 https://$host$request_uri;
+}
+
+# ---- WAF 主站点 -------------------------------------------------------------
+server {
+    listen 443 ssl;
+    # nginx >= 1.25.1 用 `http2 on;`；老版本改为 `listen 443 ssl http2;`
+    http2 on;
+    server_name www.example.com;
+
+    ssl_certificate     /etc/ssl/certs/example.com.pem;
+    ssl_certificate_key /etc/ssl/private/example.com.key;
+    ssl_protocols       TLSv1.2 TLSv1.3;
+    ssl_session_cache   shared:SSL:10m;
+    ssl_session_timeout 10m;
+
+    access_log /var/log/nginx/waf-access.log waf;
+    # CRS 告警主要写进 error log，级别不够会「拦了却看不到原因」
+    error_log  /var/log/nginx/waf-error.log info;
+
+    # ---- ModSecurity 开关 ----
+    modsecurity on;
+    modsecurity_rules_file /etc/nginx/modsecurity_includes.conf;
+    # 把 nginx 的 request_id 注入审计日志，用于 access log ↔ audit log 关联排障
+    modsecurity_transaction_id "waf-$request_id";
+
+    # 自定义拦截页，避免向攻击者暴露 WAF 指纹
+    error_page 403 /waf-blocked.html;
+    location = /waf-blocked.html {
+        internal;
+        root /usr/share/nginx/html;
+    }
+
+    # 健康检查不经过规则引擎，避免 LB 健康检查被误拦
+    location = /health {
+        modsecurity off;
+        access_log off;
+        return 200 "ok\n";
+        default_type text/plain;
+    }
+
+    location / {
+        limit_req zone=perip burst=40 nodelay;
+
+        proxy_pass http://app_backend;
+        proxy_http_version 1.1;
+        proxy_set_header Host               $host;
+        proxy_set_header X-Real-IP          $remote_addr;
+        proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        # 与 upstream keepalive 配合；不要传 Connection: close
+        proxy_set_header Connection        "";
+
+        proxy_connect_timeout 3s;
+        proxy_read_timeout    30s;
+        client_max_body_size 12m;   # 需与 SecRequestBodyLimit 对齐
+    }
+
+    # 静态资源关闭响应体检查（响应体缓冲是 WAF 最贵的操作之一）
+    location ~* \.(?:jpg|jpeg|png|gif|ico|webp|svg|zip|pdf|woff2?|map)$ {
+        modsecurity_rules '
+          SecResponseBodyAccess Off
+        ';
+        proxy_pass http://app_backend;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header Connection "";
+        expires 7d;
+    }
+}
+
+# ---- 验证 -------------------------------------------------------------------
+# sudo nginx -t
+# sudo systemctl reload nginx        # reload 而非 restart，不断已有连接
+# curl -sS -o /dev/null -w '%{http_code}\n' https://www.example.com/
+# curl -sS -o /dev/null -w '%{http_code}\n' "https://www.example.com/?id=1'%20OR%201=1"

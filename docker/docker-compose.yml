@@ -1,0 +1,42 @@
+# ==============================================================================
+# 本地 WAF 验证环境（学习 / 规则回归 / CRS 升级预检）
+# 生产环境不建议直接用容器跑 WAF：网络模型、证书管理与故障域都更复杂。
+#
+# 用法：
+#   cd docker && docker compose up -d
+#   BASE_URL=http://127.0.0.1:8080 MODE=detect ../scripts/verify-waf.sh
+#   docker compose logs -f waf
+#   docker compose down
+#
+# ⚠️ 镜像 tag 与环境变量名随版本变化，请以所拉镜像的官方文档为准；
+#    生产请固定具体版本 tag，不要用 latest。
+# ==============================================================================
+services:
+  waf:
+    image: owasp/modsecurity-crs:nginx
+    container_name: waf-verify
+    ports:
+      - "8080:8080"
+    environment:
+      # 观察期：只记录不阻断
+      MODSEC_RULE_ENGINE: "DetectionOnly"
+      # CRS 4 的 paranoia level 与异常评分阈值
+      PARANOIA: "1"
+      ANOMALY_INBOUND: "100"
+      ANOMALY_OUTBOUND: "100"
+      # 回源地址（指向下面的 app 服务）
+      BACKEND: "http://app:80"
+    depends_on:
+      - app
+    # 如需验证自定义规则，取消注释并确保镜像内的挂载路径正确：
+    # volumes:
+    #   - ../config/custom-rules.conf:/etc/modsecurity.d/custom-rules.conf:ro
+    #   - ../config/scanners-user-agents.txt:/etc/modsecurity.d/scanners-user-agents.txt:ro
+    restart: unless-stopped
+
+  app:
+    image: nginxdemos/hello:latest
+    container_name: waf-upstream
+    expose:
+      - "80"
+    restart: unless-stopped

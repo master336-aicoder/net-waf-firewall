@@ -1,0 +1,30 @@
+# ==============================================================================
+# WAF 日志切割
+# 部署路径：/etc/logrotate.d/waf
+#
+# 【Debian 系】create 0640 www-data adm
+# 【RHEL 系】  create 0640 nginx nginx
+# 请根据实际运行用户调整，否则 reload 后 nginx 可能无法写入新日志文件。
+#
+# 验证：sudo logrotate -d /etc/logrotate.d/waf     （dry-run）
+#       sudo logrotate -f /etc/logrotate.d/waf     （强制执行一次）
+# ==============================================================================
+
+/var/log/modsecurity/audit.log
+/var/log/nginx/waf-access.log
+/var/log/nginx/waf-error.log
+{
+    daily
+    rotate 14
+    missingok
+    notifempty
+    compress
+    delaycompress
+    sharedscripts
+    create 0640 www-data adm
+    postrotate
+        if [ -f /var/run/nginx.pid ]; then
+            kill -USR1 "$(cat /var/run/nginx.pid)" 2>/dev/null || true
+        fi
+    endscript
+}

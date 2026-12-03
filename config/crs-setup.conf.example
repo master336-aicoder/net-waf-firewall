@@ -1,0 +1,65 @@
+# ==============================================================================
+# OWASP CRS 4 观察期调优片段
+# 用法：追加到 /etc/nginx/owasp-crs/crs-setup.conf 的初始化段
+#       （或取消原文件中对应 SecAction 的注释后修改数值）
+#
+# ⚠️ 规则 ID 900000 / 900110 / 900010 属于 CRS 保留段，
+#    只改数值、不要复制多份，否则 nginx -t 会报 "rule id already exists"。
+# ==============================================================================
+
+# -- 异常评分阈值 -------------------------------------------------------------
+# 观察期故意抬高到 100：所有规则照常告警，但几乎不会因为累计分触发 403。
+# 收集 24~72h 日志、处理完误报后，按 100 → 20 → 10 → 5 逐档下调。
+# 出站阈值同理（默认 4）。
+SecAction \
+  "id:900110,\
+  phase:1,\
+  pass,\
+  t:none,\
+  nolog,\
+  tag:'OWASP_CRS',\
+  setvar:tx.inbound_anomaly_score_threshold=100,\
+  setvar:tx.outbound_anomaly_score_threshold=100"
+
+# -- Paranoia Level -----------------------------------------------------------
+# CRS 4 使用 tx.blocking_paranoia_level（旧版 CRS 3 是 tx.paranoia_level）。
+# PL1 起步；PL2/3/4 规则数递增、误报显著增加，需配套排除规则。
+SecAction \
+  "id:900000,\
+  phase:1,\
+  pass,\
+  t:none,\
+  nolog,\
+  tag:'OWASP_CRS',\
+  setvar:tx.blocking_paranoia_level=1"
+
+# 可选：执行 PL2 规则但不计入评分，用来评估「升 PL 会不会误伤」，零阻断风险。
+# 注意：检测等级提高带来的性能开销与提高 blocking PL 相同。
+# SecAction \
+#   "id:900001,\
+#   phase:1,\
+#   pass,\
+#   t:none,\
+#   nolog,\
+#   tag:'OWASP_CRS',\
+#   setvar:tx.detection_paranoia_level=2"
+
+# -- 严重度分值（一般无需改动）-----------------------------------------------
+# CRITICAL=5 / ERROR=4 / WARNING=3 / NOTICE=2，默认阈值 5 意味着一条 CRITICAL 即拦
+# SecAction \
+#   "id:900100,phase:1,pass,t:none,nolog,tag:'OWASP_CRS',\
+#    setvar:tx.critical_anomaly_score=5,\
+#    setvar:tx.error_anomaly_score=4,\
+#    setvar:tx.warning_anomaly_score=3,\
+#    setvar:tx.notice_anomaly_score=2"
+
+# -- 关闭「无 Content-Type 时 body 不解析」的绕过面 ---------------------------
+# 开启后强制 URLENCODED processor，能堵住一类 body 绕过，但可能引入误报。
+# 建议观察期结束后再单独评估是否启用。
+# SecAction \
+#   "id:900010,phase:1,pass,t:none,nolog,tag:'OWASP_CRS',\
+#    setvar:tx.enforce_bodyproc_urlencoded=1"
+
+# -- 采样 / 自定义排除 --------------------------------------------------------
+# 采样百分比与接口级变量请以你所用 CRS 版本的 crs-setup.conf.example 为准，
+# CRS 4 各小版本的变量名与 ID 有调整，不要照抄 CRS 3 的配置。

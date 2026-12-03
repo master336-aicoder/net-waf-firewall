@@ -1,0 +1,44 @@
+# ---- 密钥与证书：绝不入库 ----
+*.key
+*.pem
+*.p12
+*.pfx
+*.crt
+*.cer
+*.jks
+*.keystore
+secrets/
+.credentials
+.env
+.env.*
+
+# ---- 日志与备份 ----
+*.log
+logs/
+audit/
+*.log.*
+waf-backup/
+*.bak
+*.orig
+*.disabled
+
+# ---- 运行产物 ----
+*.so
+*.o
+objs/
+build/
+dist/
+vendor/
+
+# ---- 编辑器 / 系统 ----
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*.swp
+*~
+
+# ---- Python / Node（若后续加辅助工具）----
+__pycache__/
+*.pyc
+node_modules/
